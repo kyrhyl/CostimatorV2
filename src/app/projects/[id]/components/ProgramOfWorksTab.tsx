@@ -478,13 +478,8 @@ export default function ProgramOfWorksTab({ projectId, project }: ProgramOfWorks
 
         {/* Summary Footer */}
         <div className="bg-gray-50 px-6 py-4 border-t border-gray-200">
-          <div className="flex justify-between items-center text-sm">
+          <div className="flex items-center text-sm">
             <span className="text-gray-600">Total Estimates: <strong>{estimates.length}</strong></span>
-            <span className="text-gray-600">
-              Combined Value: <strong className="text-dpwh-green-700">
-                {formatCurrency(estimates.reduce((sum, est) => sum + (est.costSummary?.grandTotal || 0), 0))}
-              </strong>
-            </span>
           </div>
         </div>
       </div>
