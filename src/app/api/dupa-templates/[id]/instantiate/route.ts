@@ -13,6 +13,7 @@ import dbConnect from '@/lib/db/connect';
 import DUPATemplate from '@/models/DUPATemplate';
 import LaborRate from '@/models/LaborRate';
 import Equipment from '@/models/Equipment';
+import EquipmentRate from '@/models/EquipmentRate';
 import Material from '@/models/Material';
 import MaterialPrice from '@/models/MaterialPrice';
 import Project from '@/models/Project';
@@ -275,17 +276,28 @@ export async function POST(
           // Use DPWH standard dump truck rate (₱1,420/hr) as minimum
           const DPWH_DUMP_TRUCK_RATE = 1420;
           const TRUCK_CAPACITY_CUM = 6;
-          
+
           const haulingEquipment: any = await Equipment.findOne({
-            category: { $regex: /truck|hauling|dump/i }
-          }).sort({ hourlyRate: 1 }).lean();
-          
-          // Use equipment rate if available and reasonable (> ₱500/hr), otherwise use DPWH standard
+            $or: [
+              { description: { $regex: /truck|hauling|dump/i } },
+              { completeDescription: { $regex: /truck|hauling|dump/i } },
+            ],
+          }).lean();
+
           let equipmentRate = DPWH_DUMP_TRUCK_RATE;
-          if (haulingEquipment && haulingEquipment.hourlyRate >= 500) {
-            equipmentRate = haulingEquipment.hourlyRate;
-            console.log(`Using equipment: ${haulingEquipment.name || 'N/A'} at ₱${equipmentRate}/hr`);
-          } else {
+          if (haulingEquipment) {
+            const cheapestRate: any = await EquipmentRate.findOne({
+              equipmentId: haulingEquipment._id,
+              mode: 'fixed',
+              isActive: true,
+              edition: { $ne: 'LEGACY' },
+              ratePerHour: { $gte: 500 },
+            }).sort({ ratePerHour: 1 }).lean();
+            if (cheapestRate) {
+              equipmentRate = cheapestRate.ratePerHour;
+            }
+          }
+          if (equipmentRate === DPWH_DUMP_TRUCK_RATE) {
             console.log(`⚠️ No suitable hauling equipment found or rate too low, using DPWH standard ₱${DPWH_DUMP_TRUCK_RATE}/hr`);
           }
           
@@ -430,10 +442,50 @@ export async function POST(
           let equipmentId = equip.equipmentId || null;
           let equipment: any = null;
 
+          async function resolveEquipmentRate(equipId: any): Promise<number> {
+            const configEdition = manualPowConfig?.equipmentRateEdition?.trim().toUpperCase() || '';
+            const configMode = manualPowConfig?.equipmentRateMode || 'fixed';
+            const fuelPrice = Number(manualPowConfig?.fuelPricePerLiter || 0);
+            const lubePrice = Number(manualPowConfig?.lubePricePerLiter || 0);
+
+            // 1) Try the project's configured edition/mode first
+            if (configEdition) {
+              const exact: any = await EquipmentRate.findOne(
+                { equipmentId: equipId, edition: configEdition, mode: configMode, isActive: true }
+              ).lean();
+              if (exact) {
+                if (configMode === 'variable_fuel_lube' && exact.dryRate != null && fuelPrice > 0) {
+                  return Number(exact.dryRate || 0)
+                    + (Number(exact.fuel?.avgLph || 0) * fuelPrice)
+                    + (Number(exact.lube?.avgLph || 0) * lubePrice);
+                }
+                return Number(exact.ratePerHour || 0);
+              }
+            }
+
+            // 2) Fallback: latest active fixed rate, then latest active rate in any mode.
+            // Some imported ACEL rows only have variable/fuel-lube rates for an edition.
+            const fallback: any = await EquipmentRate.findOne(
+              { equipmentId: equipId, mode: 'fixed', isActive: true, edition: { $ne: 'LEGACY' } },
+              {},
+              { sort: { edition: -1 } }
+            ).lean();
+            if (fallback) {
+              return Number(fallback.ratePerHour || fallback.dryRate || 0);
+            }
+
+            const anyActiveRate: any = await EquipmentRate.findOne(
+              { equipmentId: equipId, isActive: true },
+              {},
+              { sort: { edition: -1, mode: 1 } }
+            ).lean();
+            return anyActiveRate ? Number(anyActiveRate.ratePerHour || anyActiveRate.dryRate || 0) : 0;
+          }
+
           if (equip.equipmentId) {
             equipment = await Equipment.findById(equip.equipmentId).lean();
             if (equipment) {
-              hourlyRate = equipment.hourlyRate || 0;
+              hourlyRate = await resolveEquipmentRate(equipment._id);
               description = equipment.completeDescription || equipment.description || description;
               equipmentId = equipment._id;
             }
@@ -456,7 +508,7 @@ export async function POST(
                     { description: { $exists: true, $ne: '' } },
                   ],
                 })
-                  .select('description completeDescription hourlyRate')
+                  .select('description completeDescription')
                   .lean();
 
                 equipment = allMatches.find((entry: any) => {
@@ -467,7 +519,7 @@ export async function POST(
               }
 
               if (equipment) {
-                hourlyRate = Number(equipment.hourlyRate || 0);
+                hourlyRate = await resolveEquipmentRate(equipment._id);
                 description = equipment.completeDescription || equipment.description || description;
                 equipmentId = equipment._id;
               }
