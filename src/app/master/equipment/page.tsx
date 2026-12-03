@@ -1,24 +1,23 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 
 interface Equipment {
   _id: string;
   no: number;
+  itemNumber?: string;
+  majorGroup?: string;
   completeDescription: string;
   description: string;
   equipmentModel?: string;
   capacity?: string;
   flywheelHorsepower?: number;
-  fuelConsumptionAvgLph?: number;
-  lubeConsumptionAvgLph?: number;
   basePrice?: number;
   fuelCost?: number;
   lubeCost?: number;
   calculatedRate?: number;
   hourlyRate?: number;
   hasRate?: boolean;
-  usingMasterRate?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -46,6 +45,7 @@ interface ApiResponse<T = unknown> {
 export default function EquipmentPage() {
   const DEFAULT_FUEL_PRICE = 90;
   const DEFAULT_LUBE_PRICE = 280;
+  const CUSTOM_MAJOR_GROUP_OPTION = '__custom_major_group__';
 
   const [equipment, setEquipment] = useState<Equipment[]>([]);
   const [editionOptions, setEditionOptions] = useState<string[]>([]);
@@ -53,6 +53,8 @@ export default function EquipmentPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const [pdfNumberSearch, setPdfNumberSearch] = useState('');
+  const [majorGroupFilter, setMajorGroupFilter] = useState('');
   const [rateEdition, setRateEdition] = useState('');
   const [tableMode, setTableMode] = useState<'fixed' | 'variable' | 'database'>('database');
   const [scenarioName, setScenarioName] = useState('BASE');
@@ -76,6 +78,7 @@ export default function EquipmentPage() {
   const [showForm, setShowForm] = useState(false);
   const [showCsvImport, setShowCsvImport] = useState(false);
   const [editingEquipment, setEditingEquipment] = useState<Equipment | null>(null);
+  const [showCustomMajorGroupInput, setShowCustomMajorGroupInput] = useState(false);
   const [csvData, setCsvData] = useState('');
   const [csvOptions, setCsvOptions] = useState({
     clearExisting: false,
@@ -83,6 +86,8 @@ export default function EquipmentPage() {
   });
   const [formData, setFormData] = useState({
     no: 0,
+    itemNumber: '',
+    majorGroup: '',
     completeDescription: '',
     equipmentModel: '',
     capacity: '',
@@ -95,7 +100,7 @@ export default function EquipmentPage() {
   const formatCurrency = (value: number) =>
     `₱${Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-  const renderRateValue = (value?: number | null, emphasis = false, usingMasterRate = false) => {
+  const renderRateValue = (value?: number | null, emphasis = false) => {
     if (value === null || value === undefined) {
       return <span className="text-gray-400">Not set</span>;
     }
@@ -103,13 +108,78 @@ export default function EquipmentPage() {
     return (
       <span className={emphasis ? 'font-semibold text-amber-700' : ''}>
         {formatCurrency(Number(value || 0))}
-        {usingMasterRate ? <span className="ml-2 text-xs font-normal text-slate-500">Master</span> : null}
       </span>
     );
   };
 
   const formatLph = (value: number) =>
     Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+
+  const comparePdfNumbers = (left?: string, right?: string) => {
+    const leftParts = String(left || '')
+      .split('.')
+      .map((part) => Number(part));
+    const rightParts = String(right || '')
+      .split('.')
+      .map((part) => Number(part));
+
+    const length = Math.max(leftParts.length, rightParts.length);
+    for (let index = 0; index < length; index += 1) {
+      const leftValue = Number.isFinite(leftParts[index]) ? leftParts[index] : Number.MAX_SAFE_INTEGER;
+      const rightValue = Number.isFinite(rightParts[index]) ? rightParts[index] : Number.MAX_SAFE_INTEGER;
+      if (leftValue !== rightValue) return leftValue - rightValue;
+    }
+
+    return String(left || '').localeCompare(String(right || ''));
+  };
+
+  const majorGroupOptions = useMemo(
+    () => Array.from(new Set(equipment.map((eq) => (eq.majorGroup || '').trim()).filter(Boolean))).sort(),
+    [equipment],
+  );
+
+  const isCustomMajorGroup = Boolean(formData.majorGroup) && !majorGroupOptions.includes(formData.majorGroup);
+
+  const displayedEquipment = useMemo(() => {
+    const pdfNeedle = pdfNumberSearch.trim().toLowerCase();
+    const majorNeedle = majorGroupFilter.trim();
+
+    return equipment
+      .filter((eq) => {
+        const pdfMatches = !pdfNeedle || String(eq.itemNumber || '').toLowerCase().includes(pdfNeedle);
+        const groupMatches = !majorNeedle || (eq.majorGroup || '') === majorNeedle;
+        return pdfMatches && groupMatches;
+      })
+      .sort((left, right) => {
+        const groupCompare = String(left.majorGroup || 'UNGROUPED').localeCompare(String(right.majorGroup || 'UNGROUPED'));
+        if (groupCompare !== 0) return groupCompare;
+
+        const pdfCompare = comparePdfNumbers(left.itemNumber, right.itemNumber);
+        if (pdfCompare !== 0) return pdfCompare;
+
+        return (left.completeDescription || left.description || '').localeCompare(right.completeDescription || right.description || '');
+      });
+  }, [equipment, pdfNumberSearch, majorGroupFilter]);
+
+  const groupedEquipment = useMemo(() => {
+    const map = new Map<string, Equipment[]>();
+    for (const eq of displayedEquipment) {
+      const label = (eq.majorGroup || 'UNGROUPED').trim() || 'UNGROUPED';
+      const items = map.get(label) || [];
+      items.push(eq);
+      map.set(label, items);
+    }
+
+    return Array.from(map.entries())
+      .map(([label, items]) => ({ label, items }))
+      .sort((left, right) => {
+        const leftFirst = left.items[0]?.itemNumber || '';
+        const rightFirst = right.items[0]?.itemNumber || '';
+        const pdfCompare = comparePdfNumbers(leftFirst, rightFirst);
+        if (pdfCompare !== 0) return pdfCompare;
+        return left.label.localeCompare(right.label);
+      });
+  }, [displayedEquipment]);
 
   const getErrorMessage = (error: unknown, fallback: string) =>
     error instanceof Error && error.message ? error.message : fallback;
@@ -363,16 +433,19 @@ export default function EquipmentPage() {
         : '/api/master/equipment';
       
       const method = editingEquipment ? 'PATCH' : 'POST';
+      const { no, ...formFields } = formData;
+      const payload = {
+        ...formFields,
+        ...(no > 0 ? { no } : {}),
+        description: formData.completeDescription,
+        rateEdition: tableMode !== 'database' ? rateEdition.trim().toUpperCase() : '',
+        syncRateEntries: tableMode !== 'database' && Boolean(rateEdition.trim()),
+      };
       
       const response = await fetch(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...formData,
-          description: formData.completeDescription,
-          rateEdition: tableMode !== 'database' ? rateEdition.trim().toUpperCase() : '',
-          syncRateEntries: tableMode !== 'database' && Boolean(rateEdition.trim()),
-        }),
+        body: JSON.stringify(payload),
       });
       const result: ApiResponse = await response.json();
       
@@ -381,6 +454,10 @@ export default function EquipmentPage() {
       }
 
       if (result.success) {
+        if (result.data && typeof result.data === 'object') {
+          const updated = result.data as Equipment;
+          setEquipment((current) => current.map((item) => (item._id === updated._id ? { ...item, ...updated } : item)));
+        }
         setShowForm(false);
         setEditingEquipment(null);
         resetForm();
@@ -430,14 +507,17 @@ export default function EquipmentPage() {
 
   const handleEdit = (eq: Equipment) => {
     setEditingEquipment(eq);
+    setShowCustomMajorGroupInput(Boolean(eq.majorGroup) && !majorGroupOptions.includes(eq.majorGroup || ''));
     setFormData({
       no: eq.no,
+      itemNumber: eq.itemNumber || '',
+      majorGroup: eq.majorGroup || '',
       completeDescription: eq.completeDescription,
       equipmentModel: eq.equipmentModel || '',
       capacity: eq.capacity || '',
       flywheelHorsepower: eq.flywheelHorsepower || 0,
-      fuelConsumptionAvgLph: eq.fuelConsumptionAvgLph || 0,
-      lubeConsumptionAvgLph: eq.lubeConsumptionAvgLph || 0,
+      fuelConsumptionAvgLph: 0,
+      lubeConsumptionAvgLph: 0,
       hourlyRate: eq.hourlyRate || 0,
     });
     setShowForm(true);
@@ -450,13 +530,12 @@ export default function EquipmentPage() {
       const response = await fetch(`/api/master/equipment/${id}`, {
         method: 'DELETE',
       });
-      
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-      
       const result: ApiResponse = await response.json();
       
+      if (!response.ok) {
+        throw new Error(result.error || `HTTP error! status: ${response.status}`);
+      }
+
       if (result.success) {
         fetchEquipment();
       } else {
@@ -468,8 +547,11 @@ export default function EquipmentPage() {
   };
 
   const resetForm = () => {
+    setShowCustomMajorGroupInput(false);
     setFormData({
       no: 0,
+      itemNumber: '',
+      majorGroup: '',
       completeDescription: '',
       equipmentModel: '',
       capacity: '',
@@ -480,9 +562,9 @@ export default function EquipmentPage() {
     });
   };
 
-  const sampleCsv = `No,Complete Description,Description,Equipment Model,Capacity,Flywheel Horsepower,FuelConsumptionAvgLph,LubeConsumptionAvgLph
-1,Motor Grader complete with Scarifier,Motor Grader,CAT 120G,93 kW (125 hp),125,13,0.0195
-2,Hydraulic Excavator with Bucket,Hydraulic Excavator,CAT 320D,90 kW (121 hp),121,12,0.0180`;
+  const sampleCsv = `No,Item No,Major Group,Complete Description,Description,Equipment Model,Capacity,Flywheel Horsepower
+1,1.1,EARTHMOVING EQUIPMENT,Motor Grader - CAT 120G - 93 kW (125 hp),Motor Grader,CAT 120G,93 kW (125 hp),125
+2,4.1,EXCAVATING EQUIPMENT,Hydraulic Excavator - CAT 320D - 90 kW (121 hp),Hydraulic Excavator,CAT 320D,90 kW (121 hp),121`;
 
   return (
     <div className="container mx-auto px-4 py-8">
@@ -514,8 +596,8 @@ export default function EquipmentPage() {
           </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 mb-3 items-end">
-          <div className="md:col-span-4">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 mb-3 items-end">
+          <div className="lg:col-span-3">
             <label className="block text-xs font-semibold text-gray-700 mb-1">
               Search Equipment Description
             </label>
@@ -528,7 +610,36 @@ export default function EquipmentPage() {
             />
           </div>
 
-          <div className="md:col-span-3">
+          <div className="lg:col-span-2">
+            <label className="block text-xs font-semibold text-gray-700 mb-1">
+              PDF Item No.
+            </label>
+            <input
+              type="text"
+              value={pdfNumberSearch}
+              onChange={(e) => setPdfNumberSearch(e.target.value)}
+              placeholder="Search PDF no..."
+              className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            />
+          </div>
+
+          <div className="lg:col-span-3">
+            <label className="block text-xs font-semibold text-gray-700 mb-1">
+              Major Group
+            </label>
+            <select
+              value={majorGroupFilter}
+              onChange={(e) => setMajorGroupFilter(e.target.value)}
+              className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="">All groups</option>
+              {majorGroupOptions.map((group) => (
+                <option key={group} value={group}>{group}</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="lg:col-span-2">
             <label className="block text-xs font-semibold text-gray-700 mb-1">
               ACEL Edition
             </label>
@@ -547,12 +658,12 @@ export default function EquipmentPage() {
             </select>
           </div>
 
-          <div className="md:col-span-5 flex items-end gap-2">
+          <div className="lg:col-span-2 flex items-end gap-2">
             {isMasterView ? (
               <>
                 <button
                   onClick={() => setShowCsvImport(true)}
-                  className="flex-1 bg-green-600 text-white px-3 py-2 rounded-md hover:bg-green-700 transition-colors text-xs font-semibold"
+                  className="flex-1 whitespace-nowrap bg-green-600 text-white px-3 py-2 rounded-md hover:bg-green-700 transition-colors text-xs font-semibold"
                 >
                   Import Equipment CSV
                 </button>
@@ -562,7 +673,7 @@ export default function EquipmentPage() {
                     resetForm();
                     setShowForm(true);
                   }}
-                  className="flex-1 bg-blue-600 text-white px-3 py-2 rounded-md hover:bg-blue-700 transition-colors text-xs font-semibold"
+                  className="flex-1 whitespace-nowrap bg-blue-600 text-white px-3 py-2 rounded-md hover:bg-blue-700 transition-colors text-xs font-semibold"
                 >
                   + Add Equipment
                 </button>
@@ -571,7 +682,7 @@ export default function EquipmentPage() {
               <>
                 <button
                   onClick={() => setShowAcelCsvImport(true)}
-                  className="flex-1 bg-emerald-600 text-white px-3 py-2 rounded-md hover:bg-emerald-700 transition-colors text-xs font-semibold"
+                  className="flex-1 whitespace-nowrap bg-emerald-600 text-white px-3 py-2 rounded-md hover:bg-emerald-700 transition-colors text-xs font-semibold"
                 >
                   Import ACEL Version CSV
                 </button>
@@ -581,7 +692,7 @@ export default function EquipmentPage() {
                     resetForm();
                     setShowForm(true);
                   }}
-                  className="flex-1 bg-blue-600 text-white px-3 py-2 rounded-md hover:bg-blue-700 transition-colors text-xs font-semibold"
+                  className="flex-1 whitespace-nowrap bg-blue-600 text-white px-3 py-2 rounded-md hover:bg-blue-700 transition-colors text-xs font-semibold"
                 >
                   + Add Equipment for Edition
                 </button>
@@ -667,12 +778,13 @@ export default function EquipmentPage() {
         )}
         
         <div className="text-sm text-gray-500">
-          Total: {equipment.length} equipment item{equipment.length !== 1 ? 's' : ''}
+          Total: {displayedEquipment.length} equipment item{displayedEquipment.length !== 1 ? 's' : ''}
+          {displayedEquipment.length !== equipment.length && <span className="ml-2">of {equipment.length}</span>}
           {tableMode !== 'database' && rateEdition.trim() && <span className="ml-2">| Edition: <span className="font-semibold">{rateEdition.trim().toUpperCase()}</span></span>}
         </div>
         {isRateView && (
           <p className="mt-2 text-xs text-gray-500">
-            These rate views show the same master equipment list. Values tagged `Master` are fallback prices from the equipment master when the selected edition has no explicit rate yet.
+            These rate views only show equipment with explicit rates for the selected edition and mode.
           </p>
         )}
       </div>
@@ -735,8 +847,8 @@ export default function EquipmentPage() {
                   {sampleCsv}
                 </div>
                   <p className="text-sm text-gray-600 mt-2">
-                    First row must be headers. Supported headers: No/#/Number, Complete Description, Description,
-                    Equipment Model/Model, Capacity, Flywheel Horsepower/HP, FuelConsumptionAvgLph, LubeConsumptionAvgLph
+                    First row must be headers. Supported headers: No/#/Number, Item No, Major Group, Complete Description,
+                    Description, Equipment Model/Model, Capacity, Flywheel Horsepower/HP, FuelConsumptionAvgLph, LubeConsumptionAvgLph
                   </p>
               </div>
 
@@ -811,20 +923,55 @@ export default function EquipmentPage() {
               )}
                
               <form onSubmit={handleSubmit}>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Equipment No. *
+                      PDF Item No.
                     </label>
                     <input
-                      type="number"
-                      required
-                      value={formData.no}
-                      onChange={(e) => setFormData({ ...formData, no: parseInt(e.target.value) || 0 })}
+                      type="text"
+                      value={formData.itemNumber}
+                      onChange={(e) => setFormData({ ...formData, itemNumber: e.target.value })}
                       className="w-full px-4 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500"
+                      placeholder="e.g., 1.1"
                     />
                   </div>
-                  
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Major Group
+                    </label>
+                    <select
+                      value={isCustomMajorGroup ? CUSTOM_MAJOR_GROUP_OPTION : formData.majorGroup}
+                      onChange={(e) => {
+                        const nextValue = e.target.value;
+                        setShowCustomMajorGroupInput(nextValue === CUSTOM_MAJOR_GROUP_OPTION);
+                        setFormData({
+                          ...formData,
+                          majorGroup: nextValue === CUSTOM_MAJOR_GROUP_OPTION ? '' : nextValue,
+                        });
+                      }}
+                      className="w-full px-4 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500"
+                    >
+                      <option value="">Select major group</option>
+                      {majorGroupOptions.map((group) => (
+                        <option key={group} value={group}>{group}</option>
+                      ))}
+                      <option value={CUSTOM_MAJOR_GROUP_OPTION}>Add or edit group...</option>
+                    </select>
+                    {(showCustomMajorGroupInput || isCustomMajorGroup) && (
+                      <input
+                        type="text"
+                        value={formData.majorGroup}
+                        onChange={(e) => {
+                          setShowCustomMajorGroupInput(true);
+                          setFormData({ ...formData, majorGroup: e.target.value });
+                        }}
+                        className="mt-2 w-full px-4 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500"
+                        placeholder="Type major group name"
+                      />
+                    )}
+                  </div>
+                   
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-2">
                       Equipment Model
@@ -959,12 +1106,16 @@ export default function EquipmentPage() {
           <div className="p-8 text-center text-gray-500">
             No equipment found. Click "Add New" or "Import CSV" to create equipment in the master list.
           </div>
+        ) : displayedEquipment.length === 0 ? (
+          <div className="p-8 text-center text-gray-500">
+            No equipment matches the current PDF number/group filters.
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full table-fixed">
               <thead className="bg-gray-50 border-b">
                 <tr>
-                  <th className="w-16 px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase">No.</th>
+                  <th className="w-20 px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase">PDF No.</th>
                   <th className="w-64 px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase">Description</th>
                   {tableMode !== 'variable' && <th className="w-32 px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase">Model</th>}
                   {tableMode !== 'variable' && <th className="w-32 px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase">Capacity</th>}
@@ -979,70 +1130,73 @@ export default function EquipmentPage() {
                   )}
                   {tableMode === 'database' && (
                     <>
-                      <th className="w-32 px-3 py-3 text-right text-xs font-medium text-gray-500 uppercase">Fuel Avg L/hr</th>
-                      <th className="w-32 px-3 py-3 text-right text-xs font-medium text-gray-500 uppercase">Lube Avg L/hr</th>
+                      <th className="w-32 px-3 py-3 text-right text-xs font-medium text-gray-500 uppercase">HP</th>
                     </>
                   )}
                   <th className="w-40 px-3 py-3 text-center text-xs font-medium text-gray-500 uppercase">Actions</th>
                 </tr>
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
-                {equipment.map((eq) => (
-                  <tr key={eq._id} className="hover:bg-gray-50">
-                    <td className="px-3 py-3 text-sm font-medium text-gray-900">
-                      {eq.no}
-                    </td>
-                    <td className="px-3 py-3">
-                      <div className="text-sm font-medium text-gray-900 truncate">{eq.completeDescription || eq.description}</div>
-                    </td>
-                    {tableMode !== 'variable' && (
-                      <td className="px-3 py-3 text-sm text-gray-500 truncate">
-                        {eq.equipmentModel || '-'}
+                {groupedEquipment.map((group) => (
+                  <Fragment key={group.label}>
+                    <tr className="bg-slate-100 border-t border-slate-200">
+                      <td colSpan={tableMode === 'variable' ? 6 : tableMode === 'fixed' ? 5 : 6} className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-700">
+                        {group.label}
                       </td>
-                    )}
-                    {tableMode !== 'variable' && (
-                      <td className="px-3 py-3 text-sm text-gray-500 truncate">
-                        {eq.capacity || '-'}
-                      </td>
-                    )}
-                    {tableMode === 'fixed' && (
-                      <td className="px-3 py-3 text-right text-sm text-gray-900 whitespace-nowrap">
-                        {renderRateValue(eq.hourlyRate, false, Boolean(eq.usingMasterRate))}
-                      </td>
-                    )}
-                    {tableMode === 'variable' && (
-                      <>
-                        <td className="px-3 py-3 text-right text-sm text-gray-900 whitespace-nowrap">{renderRateValue(eq.basePrice, false, Boolean(eq.usingMasterRate))}</td>
-                        <td className="px-3 py-3 text-right text-sm text-gray-900 whitespace-nowrap">{renderRateValue(eq.fuelCost)}</td>
-                        <td className="px-3 py-3 text-right text-sm text-gray-900 whitespace-nowrap">{renderRateValue(eq.lubeCost)}</td>
-                        <td className="px-3 py-3 text-right text-sm whitespace-nowrap">{renderRateValue(eq.calculatedRate ?? eq.basePrice, true, Boolean(eq.usingMasterRate))}</td>
-                      </>
-                    )}
-                    {tableMode === 'database' && (
-                      <>
-                        <td className="px-3 py-3 text-right text-sm text-gray-700 whitespace-nowrap">
-                          {formatLph(Number(eq.fuelConsumptionAvgLph || 0))}
+                    </tr>
+                    {group.items.map((eq) => (
+                      <tr key={eq._id} className="hover:bg-gray-50">
+                        <td className="px-3 py-3 text-sm text-gray-700">
+                          {eq.itemNumber || '-'}
                         </td>
-                        <td className="px-3 py-3 text-right text-sm text-gray-700 whitespace-nowrap">
-                          {formatLph(Number(eq.lubeConsumptionAvgLph || 0))}
+                        <td className="px-3 py-3">
+                          <div className="text-sm font-medium text-gray-900 truncate">{eq.completeDescription || eq.description}</div>
                         </td>
-                      </>
-                    )}
-                    <td className="px-3 py-3 text-center text-sm font-medium">
-                      <button
-                        onClick={() => handleEdit(eq)}
-                        className="text-blue-600 hover:text-blue-900 mr-3"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        onClick={() => handleDelete(eq._id)}
-                        className="text-red-600 hover:text-red-900"
-                      >
-                        Delete
-                      </button>
-                    </td>
-                  </tr>
+                        {tableMode !== 'variable' && (
+                          <td className="px-3 py-3 text-sm text-gray-500 truncate">
+                            {eq.equipmentModel || '-'}
+                          </td>
+                        )}
+                        {tableMode !== 'variable' && (
+                          <td className="px-3 py-3 text-sm text-gray-500 truncate">
+                            {eq.capacity || '-'}
+                          </td>
+                        )}
+                        {tableMode === 'fixed' && (
+                          <td className="px-3 py-3 text-right text-sm text-gray-900 whitespace-nowrap">
+                            {renderRateValue(eq.hourlyRate)}
+                          </td>
+                        )}
+                        {tableMode === 'variable' && (
+                          <>
+                            <td className="px-3 py-3 text-right text-sm text-gray-900 whitespace-nowrap">{renderRateValue(eq.basePrice)}</td>
+                            <td className="px-3 py-3 text-right text-sm text-gray-900 whitespace-nowrap">{renderRateValue(eq.fuelCost)}</td>
+                            <td className="px-3 py-3 text-right text-sm text-gray-900 whitespace-nowrap">{renderRateValue(eq.lubeCost)}</td>
+                            <td className="px-3 py-3 text-right text-sm whitespace-nowrap">{renderRateValue(eq.calculatedRate ?? eq.basePrice, true)}</td>
+                          </>
+                        )}
+                        {tableMode === 'database' && (
+                          <td className="px-3 py-3 text-right text-sm text-gray-700 whitespace-nowrap">
+                            {eq.flywheelHorsepower ? `${eq.flywheelHorsepower} HP` : '-'}
+                          </td>
+                        )}
+                        <td className="px-3 py-3 text-center text-sm font-medium">
+                          <button
+                            onClick={() => handleEdit(eq)}
+                            className="text-blue-600 hover:text-blue-900 mr-3"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            onClick={() => handleDelete(eq._id)}
+                            className="text-red-600 hover:text-red-900"
+                          >
+                            Delete
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </Fragment>
                 ))}
               </tbody>
             </table>

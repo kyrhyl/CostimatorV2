@@ -2,6 +2,7 @@ import type { PowReportData } from '@/types/program-of-works';
 import { Form1310Page } from '../forms/Form1310Page';
 import { Form1311Page } from '../forms/Form1311Page';
 import { Form1313Page } from '../forms/Form1313Page';
+import { getItemizedPageCount } from '../utils/row-builders';
 
 interface PowPrintBundleProps {
   data: PowReportData;
@@ -10,6 +11,10 @@ interface PowPrintBundleProps {
 }
 
 export function PowPrintBundle({ data, formatCurrency, formatNumber }: PowPrintBundleProps) {
+  const itemizedPageCount = data.itemizedParts && data.itemizedParts.length > 0
+    ? getItemizedPageCount(data.itemizedParts, formatCurrency, formatNumber)
+    : 0;
+
   return (
     <>
       <Form1310Page data={data} totalDirectCost={data.breakdown.directCost} formatCurrency={formatCurrency} />
@@ -19,6 +24,7 @@ export function PowPrintBundle({ data, formatCurrency, formatNumber }: PowPrintB
           itemizedParts={data.itemizedParts}
           formatCurrency={formatCurrency}
           formatNumber={formatNumber}
+          startPageNumber={2}
         />
       )}
       {data.componentBreakdown && data.componentBreakdown.length > 0 && (
@@ -27,6 +33,7 @@ export function PowPrintBundle({ data, formatCurrency, formatNumber }: PowPrintB
           componentBreakdown={data.componentBreakdown}
           formatCurrency={formatCurrency}
           formatNumber={formatNumber}
+          pageNumber={2 + itemizedPageCount}
         />
       )}
     </>

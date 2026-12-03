@@ -25,9 +25,9 @@ describe('Equipment CSV Import API', () => {
 
   describe('POST /api/master/equipment/import-csv', () => {
     it('should import valid CSV data', async () => {
-      const csvData = `No,Complete Description,Description,Equipment Model,Capacity,Flywheel Horsepower,Rental Rate,Hourly Rate
-1,Test Equipment 1,Test Eq 1,MODEL-1,100,50,1000,500
-2,Test Equipment 2,Test Eq 2,MODEL-2,200,100,2000,1000`;
+      const csvData = `No,Complete Description,Description,Equipment Model,Capacity,Flywheel Horsepower
+1,Test Equipment 1,Test Eq 1,MODEL-1,100,50
+2,Test Equipment 2,Test Eq 2,MODEL-2,200,100`;
 
       vi.mocked(Equipment.insertMany).mockResolvedValue([
         { no: 1, description: 'Test Eq 1', completeDescription: 'Test Equipment 1' },
@@ -49,8 +49,8 @@ describe('Equipment CSV Import API', () => {
     });
 
     it('should handle header variations (No -> #)', async () => {
-      const csvData = `#,Complete Description,Description,Equipment Model,Capacity,Flywheel Horsepower,Rental Rate,Hourly Rate
-3,Equipment 3,Eq 3,M3,300,150,3000,1500`;
+      const csvData = `#,Complete Description,Description,Equipment Model,Capacity,Flywheel Horsepower
+3,Equipment 3,Eq 3,M3,300,150`;
 
       vi.mocked(Equipment.insertMany).mockResolvedValue([
         { no: 3, description: 'Eq 3' }
@@ -64,8 +64,8 @@ describe('Equipment CSV Import API', () => {
     });
 
     it('should handle header variations (HP -> Flywheel Horsepower)', async () => {
-      const csvData = `No,Complete Description,Description,Equipment Model,Capacity,HP,Rental Rate,Hourly Rate
-4,Equipment 4,Eq 4,M4,400,200,4000,2000`;
+      const csvData = `No,Complete Description,Description,Equipment Model,Capacity,HP
+4,Equipment 4,Eq 4,M4,400,200`;
 
       vi.mocked(Equipment.insertMany).mockResolvedValue([
         { no: 4, flywheelHorsepower: 200 }
@@ -84,8 +84,8 @@ describe('Equipment CSV Import API', () => {
     });
 
     it('should handle quoted fields with commas', async () => {
-      const csvData = `No,Complete Description,Description,Equipment Model,Capacity,Flywheel Horsepower,Rental Rate,Hourly Rate
-5,"Equipment, with comma","Eq, also with comma",M5,500,250,5000,2500`;
+      const csvData = `No,Complete Description,Description,Equipment Model,Capacity,Flywheel Horsepower
+5,"Equipment, with comma","Eq, also with comma",M5,500,250`;
 
       vi.mocked(Equipment.insertMany).mockResolvedValue([
         { no: 5, description: 'Eq, also with comma', completeDescription: 'Equipment, with comma' }
@@ -107,16 +107,14 @@ describe('Equipment CSV Import API', () => {
     });
 
     it('should handle numeric strings correctly', async () => {
-      const csvData = `No,Complete Description,Description,Equipment Model,Capacity,Flywheel Horsepower,Rental Rate,Hourly Rate
-6,Equipment 6,Eq 6,M6,"600 tons",300,"6000.50","3000.25"`;
+      const csvData = `No,Complete Description,Description,Equipment Model,Capacity,Flywheel Horsepower
+6,Equipment 6,Eq 6,M6,"600 tons",300`;
 
       vi.mocked(Equipment.insertMany).mockResolvedValue([
         { 
           no: 6, 
           equipmentModel: '600 tons', 
           flywheelHorsepower: 300,
-          rentalRate: 6000.50,
-          hourlyRate: 3000.25
         }
       ] as any);
 
@@ -129,8 +127,6 @@ describe('Equipment CSV Import API', () => {
           expect.objectContaining({ 
             no: 6,
             flywheelHorsepower: 300,
-            rentalRate: 6000.50,
-            hourlyRate: 3000.25
           })
         ]),
         { ordered: false }

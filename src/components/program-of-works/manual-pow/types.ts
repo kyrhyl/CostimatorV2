@@ -7,6 +7,7 @@ export interface ProjectBoqItem {
   payItemDescription: string;
   unitOfMeasurement: string;
   quantity: number;
+  outputPerHour?: number;
   part?: string;
   category?: string;
   subCategory?: string;
@@ -34,6 +35,10 @@ export interface ManualPowConfigForm {
   vatPercentage: number;
   eaoPercentage: number;
   notes: string;
+  equipmentRateEdition: string;
+  equipmentRateMode: 'fixed' | 'variable_fuel_lube';
+  fuelPricePerLiter: number;
+  lubePricePerLiter: number;
 }
 
 export interface TemplateSummary {

@@ -8,6 +8,7 @@ export async function GET() {
     const editions = await EquipmentRate.distinct('edition', { isActive: true });
     const sorted = (editions as string[])
       .filter(Boolean)
+      .filter((e) => e !== 'LEGACY')
       .sort((a, b) => b.localeCompare(a));
 
     return NextResponse.json({ success: true, data: sorted, editions: sorted });

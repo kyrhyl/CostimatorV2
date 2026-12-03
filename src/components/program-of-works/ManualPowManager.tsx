@@ -31,6 +31,10 @@ interface ManualPowManagerProps {
     vatPercentage?: number;
     eaoPercentage?: number;
     notes?: string;
+    equipmentRateEdition?: string;
+    equipmentRateMode?: 'fixed' | 'variable_fuel_lube';
+    fuelPricePerLiter?: number;
+    lubePricePerLiter?: number;
   };
   manualItems: ProjectBoqItem[];
   loading: boolean;
@@ -92,6 +96,10 @@ export default function ManualPowManager({
     vatPercentage: manualConfig?.vatPercentage ?? 12,
     eaoPercentage: manualConfig?.eaoPercentage ?? 1,
     notes: manualConfig?.notes || '',
+    equipmentRateEdition: manualConfig?.equipmentRateEdition || '',
+    equipmentRateMode: manualConfig?.equipmentRateMode || 'fixed',
+    fuelPricePerLiter: manualConfig?.fuelPricePerLiter || 90,
+    lubePricePerLiter: manualConfig?.lubePricePerLiter || 280,
   });
 
   const [savingDraft, setSavingDraft] = useState(false);
@@ -112,6 +120,8 @@ export default function ManualPowManager({
     loadingLaborVersions,
     cmpdOptions,
     loadingCmpdVersions,
+    acelEditions,
+    loadingAcelEditions,
   } = useManualPowMasterData({
     enabled: showConfigModal,
   });
@@ -154,6 +164,10 @@ export default function ManualPowManager({
       vatPercentage: manualConfig?.vatPercentage ?? 12,
       eaoPercentage: manualConfig?.eaoPercentage ?? 1,
       notes: manualConfig?.notes || '',
+      equipmentRateEdition: manualConfig?.equipmentRateEdition || '',
+      equipmentRateMode: manualConfig?.equipmentRateMode || 'fixed',
+      fuelPricePerLiter: manualConfig?.fuelPricePerLiter || 90,
+      lubePricePerLiter: manualConfig?.lubePricePerLiter || 280,
     });
     setConfigError(null);
     setShowConfigModal(true);
@@ -665,9 +679,11 @@ export default function ManualPowManager({
         laborLocations={laborLocations}
         laborVersionOptions={laborVersionOptions}
         cmpdOptions={cmpdOptions}
+        acelEditions={acelEditions}
         loadingLaborLocations={loadingLaborLocations}
         loadingLaborVersions={loadingLaborVersions}
         loadingCmpdVersions={loadingCmpdVersions}
+        loadingAcelEditions={loadingAcelEditions}
         configLoading={configLoading}
         configError={configError}
         onClose={() => setShowConfigModal(false)}

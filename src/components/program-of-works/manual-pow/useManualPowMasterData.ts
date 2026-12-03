@@ -11,6 +11,8 @@ export function useManualPowMasterData({ enabled }: UseManualPowMasterDataOption
   const [loadingLaborVersions, setLoadingLaborVersions] = useState(false);
   const [cmpdOptions, setCmpdOptions] = useState<string[]>([]);
   const [loadingCmpdVersions, setLoadingCmpdVersions] = useState(false);
+  const [acelEditions, setAcelEditions] = useState<string[]>([]);
+  const [loadingAcelEditions, setLoadingAcelEditions] = useState(false);
 
   useEffect(() => {
     if (!enabled) return;
@@ -75,9 +77,24 @@ export function useManualPowMasterData({ enabled }: UseManualPowMasterDataOption
       }
     }
 
+    async function fetchAcelEditions() {
+      setLoadingAcelEditions(true);
+      try {
+        const response = await fetch('/api/master/equipment/rates/editions');
+        const data = await response.json();
+        const editions = Array.isArray(data.editions) ? data.editions : Array.isArray(data.data) ? data.data : [];
+        setAcelEditions(editions);
+      } catch (err) {
+        console.error('Failed to load ACEL editions', err);
+      } finally {
+        setLoadingAcelEditions(false);
+      }
+    }
+
     fetchLaborLocations();
     fetchLaborVersions();
     fetchCmpdVersions();
+    fetchAcelEditions();
   }, [enabled]);
 
   return {
@@ -87,5 +104,7 @@ export function useManualPowMasterData({ enabled }: UseManualPowMasterDataOption
     loadingLaborVersions,
     cmpdOptions,
     loadingCmpdVersions,
+    acelEditions,
+    loadingAcelEditions,
   };
 }

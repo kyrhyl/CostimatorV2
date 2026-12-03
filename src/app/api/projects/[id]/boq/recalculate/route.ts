@@ -5,7 +5,7 @@ import Project from '@/models/Project';
 import ProjectBOQ from '@/models/ProjectBOQ';
 import DUPATemplate from '@/models/DUPATemplate';
 import LaborRate from '@/models/LaborRate';
-import Equipment from '@/models/Equipment';
+import EquipmentRate from '@/models/EquipmentRate';
 import Material from '@/models/Material';
 import MaterialPrice from '@/models/MaterialPrice';
 import { computeHaulingCost, type HaulingTemplate } from '@/lib/calc/hauling';
@@ -94,10 +94,28 @@ export async function POST(
       });
     });
 
-    const equipmentDocs = equipmentIds.size > 0
-      ? await Equipment.find({ _id: { $in: Array.from(equipmentIds) } }).lean()
-      : [];
-    const equipmentMap = new Map<string, any>(equipmentDocs.map((item: any) => [item._id.toString(), item]));
+    // Load equipment rates from EquipmentRate model (not from Equipment, which has no rate fields)
+    const equipmentRateMap = new Map<string, number>();
+    if (equipmentIds.size > 0) {
+      let rateEdition = (project as any).manualPowConfig?.equipmentRateEdition?.trim() || '';
+      if (!rateEdition) {
+        const latestEdition = await EquipmentRate.distinct('edition', { isActive: true })
+          .then(editions => editions.sort().pop() || '');
+        rateEdition = latestEdition;
+      }
+      if (rateEdition) {
+        const rateMode = (project as any).manualPowConfig?.equipmentRateMode || 'fixed';
+        const equipmentRates = await EquipmentRate.find({
+          equipmentId: { $in: Array.from(equipmentIds) },
+          edition: rateEdition.trim().toUpperCase(),
+          mode: rateMode,
+          isActive: true,
+        }).select('equipmentId ratePerHour').lean();
+        for (const rate of equipmentRates) {
+          equipmentRateMap.set(String(rate.equipmentId), Number(rate.ratePerHour || 0));
+        }
+      }
+    }
 
     const materialDocs = materialCodes.size > 0
       ? await Material.find({ materialCode: { $in: Array.from(materialCodes) } }).lean()
@@ -152,8 +170,7 @@ export async function POST(
       for (const equip of template.equipmentTemplate || []) {
         let hourlyRate = 0;
         if (equip.equipmentId) {
-          const equipment = equipmentMap.get(equip.equipmentId.toString());
-          hourlyRate = equipment?.hourlyRate || 0;
+          hourlyRate = equipmentRateMap.get(equip.equipmentId.toString()) || 0;
         }
         const amount = equip.noOfUnits * equip.noOfHours * hourlyRate;
         equipmentCost += amount;

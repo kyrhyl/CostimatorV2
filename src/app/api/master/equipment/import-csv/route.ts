@@ -83,6 +83,12 @@ function parseEquipmentCsv(csvData: string): { success: boolean; data?: any[]; e
       'no': 'no',
       '#': 'no',
       'number': 'no',
+      'item no': 'itemNumber',
+      'item number': 'itemNumber',
+      'pdf no': 'itemNumber',
+      'major group': 'majorGroup',
+      'category': 'majorGroup',
+      'group': 'majorGroup',
       'complete description': 'completeDescription',
       'completedescription': 'completeDescription',
       'description': 'description',
@@ -93,12 +99,6 @@ function parseEquipmentCsv(csvData: string): { success: boolean; data?: any[]; e
       'flywheel horsepower': 'flywheelHorsepower',
       'hp': 'flywheelHorsepower',
       'horsepower': 'flywheelHorsepower',
-      'rental rate': 'rentalRate',
-      'hourly rate': 'hourlyRate',
-      'fuelconsumptionavglph': 'fuelConsumptionAvgLph',
-      'fuel consumption avg lph': 'fuelConsumptionAvgLph',
-      'lubeconsumptionavglph': 'lubeConsumptionAvgLph',
-      'lube consumption avg lph': 'lubeConsumptionAvgLph',
     };
     
     // Process each data line
@@ -116,7 +116,7 @@ function parseEquipmentCsv(csvData: string): { success: boolean; data?: any[]; e
           const value = values[j].trim();
           
           // Parse numeric fields
-          if (['no', 'flywheelHorsepower', 'fuelConsumptionAvgLph', 'lubeConsumptionAvgLph', 'rentalRate', 'hourlyRate'].includes(mappedField)) {
+          if (['no', 'flywheelHorsepower'].includes(mappedField)) {
             const num = parseFloat(value);
             if (!isNaN(num)) {
               equipment[mappedField] = mappedField === 'no' ? Math.floor(num) : num;
@@ -147,9 +147,6 @@ function parseEquipmentCsv(csvData: string): { success: boolean; data?: any[]; e
       if (!equipment.description) {
         equipment.description = equipment.completeDescription;
       }
-      
-      equipment.fuelConsumptionAvgLph = equipment.fuelConsumptionAvgLph || 0;
-      equipment.lubeConsumptionAvgLph = equipment.lubeConsumptionAvgLph || 0;
       
       equipmentData.push(equipment);
     }

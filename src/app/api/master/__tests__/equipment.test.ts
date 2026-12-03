@@ -8,6 +8,7 @@ import { GET as equipmentGET, POST as equipmentPOST, DELETE as equipmentDELETE }
 import { GET as equipmentByIdGET, PATCH as equipmentByIdPATCH, DELETE as equipmentByIdDELETE } from '../equipment/[id]/route';
 import { testGET, testPOST, testPATCH, testDELETE } from '../../../../test/helpers/api-test-helper';
 import Equipment from '../../../../models/Equipment';
+import EquipmentRate from '../../../../models/EquipmentRate';
 
 // Mock the Equipment model
 vi.mock('@/models/Equipment', () => ({
@@ -23,6 +24,23 @@ vi.mock('@/models/Equipment', () => ({
   }
 }));
 
+vi.mock('@/models/EquipmentRate', () => ({
+  default: {
+    countDocuments: vi.fn(),
+    deleteMany: vi.fn(),
+    find: vi.fn(),
+    findOne: vi.fn(),
+  }
+}));
+
+function mockQueryChain<T>(result: T) {
+  return {
+    sort: vi.fn().mockReturnThis(),
+    select: vi.fn().mockReturnThis(),
+    lean: vi.fn().mockResolvedValue(result),
+  } as any;
+}
+
 // Test data
 const testEquipment = {
   no: 1,
@@ -35,8 +53,11 @@ const testEquipment = {
   rentalRate: 500,
 };
 
+const VALID_OBJECT_ID = '507f1f77bcf86cd799439011';
+const EQUIPMENT_URL = `/api/master/equipment/${VALID_OBJECT_ID}`;
+
 const mockEquipmentDoc = {
-  _id: 'mock-equipment-id-1',
+  _id: VALID_OBJECT_ID,
   ...testEquipment,
   createdAt: new Date(),
   updatedAt: new Date(),
@@ -45,6 +66,10 @@ const mockEquipmentDoc = {
 describe('Equipment API', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // Default: findOne returns a chainable query that returns null (for getNextEquipmentNo)
+    vi.mocked(Equipment.findOne).mockReturnValue(mockQueryChain(null));
+    // Default: countDocuments returns 0 (for delete guard)
+    vi.mocked(EquipmentRate.countDocuments).mockResolvedValue(0);
   });
   describe('POST /api/master/equipment', () => {
     it('should create new equipment', async () => {
@@ -127,12 +152,14 @@ describe('Equipment API', () => {
       { ...mockEquipmentDoc, _id: 'id-3', no: 3, description: 'Excavator', hourlyRate: 1500 },
     ];
 
+    const mockFindWithSelect = () => ({
+      select: vi.fn().mockReturnThis(),
+      sort: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockResolvedValue(mockEquipments),
+    });
+
     it('should list all equipment', async () => {
-      const mockFind = {
-        sort: vi.fn().mockReturnThis(),
-        lean: vi.fn().mockResolvedValue(mockEquipments),
-      };
-      vi.mocked(Equipment.find).mockReturnValue(mockFind as any);
+      vi.mocked(Equipment.find).mockReturnValue(mockFindWithSelect() as any);
       
       const response = await testGET(equipmentGET, '/api/master/equipment');
       
@@ -147,11 +174,8 @@ describe('Equipment API', () => {
       const filtered = mockEquipments.filter(eq => 
         eq.description.includes('Test') || eq.completeDescription.includes('Test')
       );
-      
-      const mockFind = {
-        sort: vi.fn().mockReturnThis(),
-        lean: vi.fn().mockResolvedValue(filtered),
-      };
+      const mockFind = mockFindWithSelect();
+      mockFind.lean.mockResolvedValue(filtered);
       vi.mocked(Equipment.find).mockReturnValue(mockFind as any);
       
       const response = await testGET(equipmentGET, '/api/master/equipment', { search: 'Test' });
@@ -160,33 +184,10 @@ describe('Equipment API', () => {
       expect(response.data.success).toBe(true);
     });
 
-    it('should filter by rate range', async () => {
-      const filtered = mockEquipments.filter(eq => 
-        eq.hourlyRate >= 500 && eq.hourlyRate <= 1500
-      );
-      
-      const mockFind = {
-        sort: vi.fn().mockReturnThis(),
-        lean: vi.fn().mockResolvedValue(filtered),
-      };
-      vi.mocked(Equipment.find).mockReturnValue(mockFind as any);
-      
-      const response = await testGET(equipmentGET, '/api/master/equipment', { 
-        minRate: '500', 
-        maxRate: '1500' 
-      });
-      
-      expect(response.status).toBe(200);
-      expect(response.data.success).toBe(true);
-    });
-
     it('should sort results', async () => {
       const sorted = [...mockEquipments].sort((a, b) => a.no - b.no);
-      
-      const mockFind = {
-        sort: vi.fn().mockReturnThis(),
-        lean: vi.fn().mockResolvedValue(sorted),
-      };
+      const mockFind = mockFindWithSelect();
+      mockFind.lean.mockResolvedValue(sorted);
       vi.mocked(Equipment.find).mockReturnValue(mockFind as any);
       
       const response = await testGET(equipmentGET, '/api/master/equipment', { 
@@ -200,46 +201,26 @@ describe('Equipment API', () => {
       const numbers = response.data.data.map((eq: any) => eq.no);
       expect(numbers).toEqual([1, 2, 3]);
     });
-
-    it('should sort by hourly rate', async () => {
-      const sorted = [...mockEquipments].sort((a, b) => b.hourlyRate - a.hourlyRate);
-      
-      const mockFind = {
-        sort: vi.fn().mockReturnThis(),
-        lean: vi.fn().mockResolvedValue(sorted),
-      };
-      vi.mocked(Equipment.find).mockReturnValue(mockFind as any);
-      
-      const response = await testGET(equipmentGET, '/api/master/equipment', { 
-        sortBy: 'hourlyRate', 
-        order: 'desc' 
-      });
-      
-      expect(response.status).toBe(200);
-      expect(response.data.success).toBe(true);
-    });
   });
 
   describe('GET /api/master/equipment/:id', () => {
+    const mockFindById = (result: any) => ({
+      select: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockResolvedValue(result),
+    });
+
     it('should get specific equipment', async () => {
-      const mockFind = {
-        lean: vi.fn().mockResolvedValue(mockEquipmentDoc),
-      };
-      vi.mocked(Equipment.findById).mockReturnValue(mockFind as any);
+      vi.mocked(Equipment.findById).mockReturnValue(mockFindById(mockEquipmentDoc) as any);
       
-      const response = await testGET(equipmentByIdGET, '/api/master/equipment/mock-equipment-id-1');
+      const response = await testGET(equipmentByIdGET, EQUIPMENT_URL);
       
       expect(response.status).toBe(200);
       expect(response.data.success).toBe(true);
-      expect(response.data.data._id).toBe('mock-equipment-id-1');
-      expect(response.data.data.no).toBe(testEquipment.no);
+      expect(response.data.data._id).toBe(VALID_OBJECT_ID);
     });
 
     it('should return 404 for non-existent ID', async () => {
-      const mockFind = {
-        lean: vi.fn().mockResolvedValue(null),
-      };
-      vi.mocked(Equipment.findById).mockReturnValue(mockFind as any);
+      vi.mocked(Equipment.findById).mockReturnValue(mockFindById(null) as any);
       
       const response = await testGET(equipmentByIdGET, '/api/master/equipment/507f1f77bcf86cd799439011');
       
@@ -252,7 +233,8 @@ describe('Equipment API', () => {
       (castError as any).name = 'CastError';
       
       const mockFind = {
-        lean: vi.fn().mockRejectedValue(castError)
+        select: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockRejectedValue(castError),
       };
       vi.mocked(Equipment.findById).mockReturnValue(mockFind as any);
       
@@ -267,10 +249,9 @@ describe('Equipment API', () => {
     it('should update equipment', async () => {
       const updates = {
         description: 'Updated Test Equipment',
-        hourlyRate: 1200,
       };
 
-      const updatedDoc = { ...mockEquipmentDoc, ...updates };
+      const updatedDoc = { ...mockEquipmentDoc, description: 'Updated Test Equipment' };
       
       vi.mocked(Equipment.findOne).mockResolvedValue(null);
       const mockUpdate = {
@@ -278,12 +259,11 @@ describe('Equipment API', () => {
       };
       vi.mocked(Equipment.findByIdAndUpdate).mockReturnValue(mockUpdate as any);
       
-      const response = await testPATCH(equipmentByIdPATCH, '/api/master/equipment/mock-equipment-id-1', updates);
+      const response = await testPATCH(equipmentByIdPATCH, EQUIPMENT_URL, updates);
       
       expect(response.status).toBe(200);
       expect(response.data.success).toBe(true);
       expect(response.data.data.description).toBe('Updated Test Equipment');
-      expect(response.data.data.hourlyRate).toBe(1200);
     });
 
     it('should reject duplicate equipment number', async () => {
@@ -292,14 +272,14 @@ describe('Equipment API', () => {
         no: 10 
       } as any);
       
-      const response = await testPATCH(equipmentByIdPATCH, '/api/master/equipment/mock-equipment-id-1', { no: 10 });
+      const response = await testPATCH(equipmentByIdPATCH, EQUIPMENT_URL, { no: 10 });
       
       expect(response.status).toBe(409);
       expect(response.data.success).toBe(false);
     });
 
     it('should reject negative rates', async () => {
-      const response = await testPATCH(equipmentByIdPATCH, '/api/master/equipment/mock-equipment-id-1', { 
+      const response = await testPATCH(equipmentByIdPATCH, EQUIPMENT_URL, { 
         hourlyRate: -500 
       });
       
@@ -330,23 +310,11 @@ describe('Equipment API', () => {
       };
       vi.mocked(Equipment.findByIdAndDelete).mockReturnValue(mockDelete as any);
       
-      const response = await testDELETE(equipmentByIdDELETE, '/api/master/equipment/mock-equipment-id-1');
+      const response = await testDELETE(equipmentByIdDELETE, EQUIPMENT_URL);
       
       expect(response.status).toBe(200);
       expect(response.data.success).toBe(true);
-      expect(response.data.data._id).toBe('mock-equipment-id-1');
-    });
-
-    it('should return 404 after deletion', async () => {
-      const mockFind = {
-        lean: vi.fn().mockResolvedValue(null),
-      };
-      vi.mocked(Equipment.findById).mockReturnValue(mockFind as any);
-      
-      const response = await testGET(equipmentByIdGET, '/api/master/equipment/mock-equipment-id-1');
-      
-      expect(response.status).toBe(404);
-      expect(response.data.success).toBe(false);
+      expect(response.data.data._id).toBe(VALID_OBJECT_ID);
     });
 
     it('should return 404 for non-existent ID', async () => {
@@ -382,11 +350,7 @@ describe('Equipment API', () => {
     });
 
     it('should return empty list after bulk delete', async () => {
-      const mockFind = {
-        sort: vi.fn().mockReturnThis(),
-        lean: vi.fn().mockResolvedValue([]),
-      };
-      vi.mocked(Equipment.find).mockReturnValue(mockFind as any);
+      vi.mocked(Equipment.find).mockReturnValue(mockQueryChain([]));
       
       const response = await testGET(equipmentGET, '/api/master/equipment');
       

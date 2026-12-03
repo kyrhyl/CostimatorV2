@@ -22,7 +22,8 @@
     "seed": "node --import tsx scripts/seed.ts",
     "seed:pay-items": "node scripts/import-pay-items.mjs",
     "backfill:estimate-source": "node --import tsx scripts/backfill-cost-estimate-source.ts",
-    "backfill:labor-version": "node --import tsx scripts/backfill-labor-version.ts"
+    "backfill:labor-version": "node --import tsx scripts/backfill-labor-version.ts",
+    "equipment:cleanup": "node --import tsx scripts/cleanup-equipment-master.ts"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

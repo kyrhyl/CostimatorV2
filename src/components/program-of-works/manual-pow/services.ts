@@ -18,7 +18,7 @@ export async function saveManualPowConfig(
   configForm: ManualPowConfigForm,
   district?: string,
 ): Promise<void> {
-  const payload = {
+  const payload: Record<string, unknown> = {
     powMode: 'manual' as const,
     manualPowConfig: {
       laborLocation: configForm.laborLocation,
@@ -28,6 +28,8 @@ export async function saveManualPowConfig(
       vatPercentage: configForm.vatPercentage,
       eaoPercentage: configForm.eaoPercentage,
       notes: configForm.notes,
+      equipmentRateEdition: configForm.equipmentRateEdition || undefined,
+      equipmentRateMode: configForm.equipmentRateEdition ? configForm.equipmentRateMode : undefined,
     },
     manualPowMetadata: {
       lastUpdatedAt: new Date().toISOString(),
@@ -35,6 +37,11 @@ export async function saveManualPowConfig(
       notes: configForm.notes || undefined,
     },
   };
+
+  if (configForm.equipmentRateMode === 'variable_fuel_lube' && configForm.equipmentRateEdition) {
+    (payload.manualPowConfig as Record<string, unknown>).fuelPricePerLiter = configForm.fuelPricePerLiter;
+    (payload.manualPowConfig as Record<string, unknown>).lubePricePerLiter = configForm.lubePricePerLiter;
+  }
 
   const res = await fetch(`/api/projects/${projectId}`, {
     method: 'PATCH',

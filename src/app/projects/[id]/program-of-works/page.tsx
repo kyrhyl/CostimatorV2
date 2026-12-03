@@ -19,6 +19,7 @@ import { recomputeManualPowItems } from '@/components/program-of-works/manual-po
 import type { DupaReportData } from '@/types/dupa';
 import { getPartKey, normalizePart, PART_ORDER } from '@/lib/utils/dpwh-constants';
 import { fetchJsonDedup } from '@/lib/utils/fetch-json-dedup';
+import { sumExpenditureComponents } from '@/lib/costing/expenditure-breakdown';
 
 const ProgramOfWorksItemizedTable = dynamic(() => import('@/components/program-of-works/ProgramOfWorksItemizedTable'), {
   loading: () => <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-500">Loading itemized table...</div>
@@ -220,7 +221,6 @@ const applyEstimateAdjustments = (estimate: any, adjustmentsByLineKey: Record<st
     const quantity = adjustment.quantity ?? Number(line.quantity || 0);
     const unitPrice = adjustment.unitCost ?? Number(line.unitPrice || 0);
     const totalAmount = quantity * unitPrice;
-    const lineMultiplier = Number(line.quantity || 0) > 0 ? quantity / Number(line.quantity || 1) : 0;
 
     return {
       ...line,
@@ -228,9 +228,6 @@ const applyEstimateAdjustments = (estimate: any, adjustmentsByLineKey: Record<st
       quantity,
       unitPrice,
       totalAmount,
-      laborCost: Number(line.laborCost || 0) * lineMultiplier,
-      equipmentCost: Number(line.equipmentCost || 0) * lineMultiplier,
-      materialCost: Number(line.materialCost || 0) * lineMultiplier,
       adjusted: true,
       adjustmentReason: adjustment.reason || '',
     };
@@ -598,9 +595,10 @@ const buildManualEstimate = (items: ProjectBoqItem[]) => {
     const laborPerUnit = (item.laborItems || []).reduce((sum, entry) => sum + (entry?.amount || 0), 0);
     const equipmentPerUnit = (item.equipmentItems || []).reduce((sum, entry) => sum + (entry?.amount || 0), 0);
     const materialPerUnit = (item.materialItems || []).reduce((sum, entry) => sum + (entry?.amount || 0), 0);
+    const outputPerHour = Number(item.outputPerHour || 0);
     const directPerUnit = typeof item.directCost === 'number'
       ? item.directCost
-      : laborPerUnit + equipmentPerUnit + materialPerUnit;
+      : (outputPerHour > 0 ? (laborPerUnit + equipmentPerUnit) / outputPerHour : 0) + materialPerUnit;
     const unitPrice = Number(item.unitCost ?? item.totalCost ?? directPerUnit);
     const totalAmount = unitPrice * quantity;
 
@@ -610,10 +608,11 @@ const buildManualEstimate = (items: ProjectBoqItem[]) => {
       payItemDescription: item.payItemDescription,
       unit: item.unitOfMeasurement,
       quantity,
+      outputPerHour,
       part: normalizePart(item.part) || 'UNASSIGNED PART',
-      laborCost: laborPerUnit * quantity,
-      equipmentCost: equipmentPerUnit * quantity,
-      materialCost: materialPerUnit * quantity,
+      laborCost: laborPerUnit,
+      equipmentCost: equipmentPerUnit,
+      materialCost: materialPerUnit,
       directCost: directPerUnit,
       ocmCost: (item.ocmCost || 0) * quantity,
       cpCost: (item.cpCost || 0) * quantity,
@@ -886,9 +885,7 @@ const buildManualEstimate = (items: ProjectBoqItem[]) => {
     const lines = estimate?.estimateLines || [];
 
     return {
-      laborCost: lines.reduce((sum: number, item: any) => sum + (item.laborCost || 0), 0) || 0,
-      materialCost: lines.reduce((sum: number, item: any) => sum + (item.materialCost || 0), 0) || 0,
-      equipmentCost: lines.reduce((sum: number, item: any) => sum + (item.equipmentCost || 0), 0) || 0,
+      ...sumExpenditureComponents(lines),
       ocmCost: costSummary.totalOCM || 0,
       profitMargin: costSummary.totalCP || 0,
       vat: costSummary.totalVAT || 0,

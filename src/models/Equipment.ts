@@ -2,15 +2,13 @@ import mongoose, { Schema, Document } from 'mongoose';
 
 export interface IEquipment extends Document {
   no: number;
+  itemNumber?: string;
+  majorGroup?: string;
   completeDescription: string;
   description: string;
   equipmentModel?: string;
   capacity?: string;
   flywheelHorsepower?: number;
-  fuelConsumptionAvgLph: number;
-  lubeConsumptionAvgLph: number;
-  hourlyRate?: number;
-  rentalRate?: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -21,6 +19,16 @@ const EquipmentSchema = new Schema<IEquipment>(
       type: Number,
       required: true,
       unique: true
+    },
+    itemNumber: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    majorGroup: {
+      type: String,
+      default: '',
+      trim: true,
     },
     completeDescription: {
       type: String,
@@ -41,26 +49,6 @@ const EquipmentSchema = new Schema<IEquipment>(
     flywheelHorsepower: {
       type: Number,
       default: 0
-    },
-    fuelConsumptionAvgLph: {
-      type: Number,
-      min: 0,
-      default: 0
-    },
-    lubeConsumptionAvgLph: {
-      type: Number,
-      min: 0,
-      default: 0
-    },
-    hourlyRate: {
-      type: Number,
-      min: 0,
-      default: 0
-    },
-    rentalRate: {
-      type: Number,
-      min: 0,
-      default: 0
     }
   },
   {
@@ -70,5 +58,7 @@ const EquipmentSchema = new Schema<IEquipment>(
 
 // Index for faster searches
 EquipmentSchema.index({ description: 1 });
+EquipmentSchema.index({ itemNumber: 1 });
+EquipmentSchema.index({ majorGroup: 1 });
 
 export default mongoose.models.Equipment || mongoose.model<IEquipment>('Equipment', EquipmentSchema);

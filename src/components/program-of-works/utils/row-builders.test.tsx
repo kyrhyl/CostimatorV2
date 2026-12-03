@@ -1,9 +1,56 @@
 import { render, screen } from '@testing-library/react';
-import { buildItemizedRows, buildWorksRows } from './row-builders';
-import type { ItemizedPart, WorksPart } from '@/types/program-of-works';
+import {
+  buildComponentBreakdownRows,
+  buildComponentBreakdownPages,
+  buildItemizedPages,
+  buildItemizedRows,
+  buildWorksRows,
+  getComponentBreakdownPageCount,
+  getItemizedPageCount,
+} from './row-builders';
+import type { ComponentBreakdownPart, ItemizedPart, WorksPart } from '@/types/program-of-works';
 
 const formatCurrency = (value: number) => `PHP ${value.toFixed(2)}`;
 const formatNumber = (value: number) => value.toFixed(2);
+
+function createItemizedItem(index: number, subGroup?: string) {
+  return {
+    payItemNumber: `${1000 + index}`,
+    payItemDescription: `Item ${index}`,
+    quantity: 1,
+    quantityEvaluated: 1,
+    unitOfMeasurement: 'SQM',
+    directCostTotal: 100 + index,
+    directCostTotalEvaluated: 100 + index,
+    directCostUnit: 100 + index,
+    directCostUnitEvaluated: 100 + index,
+    totalUnitCost: 112 + index,
+    totalUnitCostEvaluated: 112 + index,
+    percentDirectCost: 1,
+    subGroup,
+  };
+}
+
+function createComponentBreakdownItem(index: number, subGroup?: string) {
+  return {
+    itemNumber: `${2000 + index}`,
+    description: `Component ${index}`,
+    subGroup,
+    asSubmitted: {
+      percent: 1,
+      quantity: 1,
+      unit: 'SQM',
+      material: 100 + index,
+      labor: 50 + index,
+      equipment: 25 + index,
+      totalDirectCost: 175 + index * 3,
+      markupPercent: 12,
+      markupValue: 21 + index,
+      vat: 22 + index,
+      totalCost: 218 + index * 5,
+    },
+  };
+}
 
 describe('row-builders', () => {
   it('buildWorksRows renders division and part rows', () => {
@@ -116,5 +163,141 @@ describe('row-builders', () => {
     expect(screen.getByText('TOTAL OF DIVISION I')).toBeInTheDocument();
     expect(screen.getByText('TOTAL OF DIVISION II')).toBeInTheDocument();
     expect(screen.getByText('GRAND TOTAL (ALL DIVISIONS)')).toBeInTheDocument();
+  });
+
+  it('buildItemizedPages splits long rows into multiple real pages', () => {
+    const parts: ItemizedPart[] = [
+      {
+        part: 'PART E',
+        partDescription: 'FINISHINGS',
+        division: 'DIVISION II',
+        partTotal: 6000,
+        partPercent: 100,
+        items: [
+          ...Array.from({ length: 20 }, (_, index) => createItemizedItem(index + 1, 'CARPENTRY AND JOINERY')),
+          ...Array.from({ length: 12 }, (_, index) => createItemizedItem(index + 21, 'DOORS')),
+        ],
+      },
+    ];
+
+    const pages = buildItemizedPages(parts, formatCurrency, formatNumber);
+
+    expect(pages.length).toBeGreaterThan(1);
+    expect(getItemizedPageCount(parts, formatCurrency, formatNumber)).toBe(pages.length);
+  });
+
+  it('buildComponentBreakdownPages splits long rows into multiple real pages', () => {
+    const parts: ComponentBreakdownPart[] = [
+      {
+        part: 'PART E',
+        partDescription: 'FINISHINGS',
+        division: 'DIVISION II',
+        items: [
+          ...Array.from({ length: 10 }, (_, index) => createComponentBreakdownItem(index + 1, 'CARPENTRY')),
+          ...Array.from({ length: 10 }, (_, index) => createComponentBreakdownItem(index + 11, 'DOORS')),
+        ],
+        totals: {
+          material: 1000,
+          labor: 500,
+          equipment: 250,
+          totalDirectCost: 1750,
+          markupValue: 210,
+          vat: 220,
+          totalCost: 2180,
+        },
+      },
+    ];
+
+    const pages = buildComponentBreakdownPages(parts, formatCurrency, formatNumber);
+
+    expect(pages.length).toBeGreaterThan(1);
+    expect(getComponentBreakdownPageCount(parts, formatCurrency, formatNumber)).toBe(pages.length);
+  });
+
+  it('buildComponentBreakdownRows orders PART E subgroups by earliest item number', () => {
+    const parts: ComponentBreakdownPart[] = [
+      {
+        part: 'PART E',
+        partDescription: 'FINISHINGS',
+        division: 'DIVISION II',
+        items: [
+          createComponentBreakdownItem(30, 'DOORS'),
+          createComponentBreakdownItem(10, 'CARPENTRY AND JOINERY'),
+          createComponentBreakdownItem(20, 'TERMITE CONTROL'),
+        ],
+        totals: {
+          material: 1000,
+          labor: 500,
+          equipment: 250,
+          totalDirectCost: 1750,
+          markupValue: 210,
+          vat: 220,
+          totalCost: 2180,
+        },
+      },
+    ];
+
+    const rows = buildComponentBreakdownPages(parts, formatCurrency, formatNumber)[0];
+
+    render(
+      <table>
+        <tbody>{rows}</tbody>
+      </table>,
+    );
+
+    const subgroupCells = screen.getAllByText(/CARPENTRY AND JOINERY|TERMITE CONTROL|DOORS/);
+    expect(subgroupCells.map((cell) => cell.textContent)).toEqual([
+      'CARPENTRY AND JOINERY',
+      'TERMITE CONTROL',
+      'DOORS',
+    ]);
+  });
+
+  it('buildComponentBreakdownRows renders grand total', () => {
+    const parts: ComponentBreakdownPart[] = [
+      {
+        part: 'PART A',
+        partDescription: 'GENERAL',
+        division: 'DIVISION I',
+        items: [createComponentBreakdownItem(1)],
+        totals: {
+          material: 100,
+          labor: 50,
+          equipment: 25,
+          totalDirectCost: 175,
+          markupValue: 21,
+          vat: 22,
+          totalCost: 218,
+        },
+      },
+      {
+        part: 'PART E',
+        partDescription: 'FINISHINGS',
+        division: 'DIVISION II',
+        items: [createComponentBreakdownItem(2)],
+        totals: {
+          material: 200,
+          labor: 75,
+          equipment: 30,
+          totalDirectCost: 305,
+          markupValue: 40,
+          vat: 41,
+          totalCost: 386,
+        },
+      },
+    ];
+
+    const rows = buildComponentBreakdownRows(parts, formatCurrency, formatNumber);
+
+    render(
+      <table>
+        <tbody>{rows}</tbody>
+      </table>,
+    );
+
+    expect(screen.getByText('GRAND TOTAL')).toBeInTheDocument();
+    expect(screen.getByText('PHP 300.00')).toBeInTheDocument();
+    expect(screen.getByText('PHP 125.00')).toBeInTheDocument();
+    expect(screen.getByText('PHP 604.00')).toBeInTheDocument();
   });
 });

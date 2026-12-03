@@ -14,17 +14,22 @@ import { z } from 'zod';
 // Validation Schemas
 // ============================================================================
 
-const EquipmentSchema = z.object({
-  no: z.number().int().positive('Equipment number must be positive'),
+const PricingFields = z.object({
+  fuelConsumptionAvgLph: z.number().min(0).optional(),
+  lubeConsumptionAvgLph: z.number().min(0).optional(),
+  hourlyRate: z.number().min(0).optional(),
+  rentalRate: z.number().min(0).optional(),
+});
+
+const EquipmentSchema = PricingFields.extend({
+  no: z.number().int().nonnegative('Equipment number must be zero or positive').optional(),
+  itemNumber: z.string().optional(),
+  majorGroup: z.string().optional(),
   completeDescription: z.string().min(1, 'Complete description is required'),
   description: z.string().optional(),
   equipmentModel: z.string().optional(),
   capacity: z.string().optional(),
   flywheelHorsepower: z.number().min(0).optional(),
-  fuelConsumptionAvgLph: z.number().min(0).optional(),
-  lubeConsumptionAvgLph: z.number().min(0).optional(),
-  hourlyRate: z.number().min(0).optional(),
-  rentalRate: z.number().min(0).optional(),
   rateEdition: z.string().optional(),
   syncRateEntries: z.boolean().optional(),
 });
@@ -104,6 +109,11 @@ async function syncEquipmentRates(
   );
 }
 
+async function getNextEquipmentNo() {
+  const latest = await Equipment.findOne().sort({ no: -1 }).select('no').lean();
+  return Number(latest?.no || 0) + 1;
+}
+
 // ============================================================================
 // API Routes
 // ============================================================================
@@ -143,6 +153,7 @@ export async function GET(request: NextRequest) {
     
     // Execute query
     let equipment = await Equipment.find(query)
+      .select('-fuelConsumptionAvgLph -lubeConsumptionAvgLph -hourlyRate -rentalRate')
       .sort({ [sortBy]: order })
       .lean();
 
@@ -194,18 +205,11 @@ export async function GET(request: NextRequest) {
         })
       );
 
+      const filteredEquipment = [] as any[];
       for (const eq of equipment as any[]) {
         const rateData = rateMap.get(String(eq._id));
         eq.hasRate = Boolean(rateData);
-        eq.usingMasterRate = false;
         if (!rateData) {
-          const masterHourlyRate = Number(eq.hourlyRate || 0);
-          eq.usingMasterRate = masterHourlyRate > 0;
-          eq.basePrice = masterHourlyRate > 0 ? masterHourlyRate : null;
-          eq.fuelCost = null;
-          eq.lubeCost = null;
-          eq.calculatedRate = masterHourlyRate > 0 ? masterHourlyRate : null;
-          eq.hourlyRate = masterHourlyRate > 0 ? masterHourlyRate : null;
           continue;
         }
 
@@ -214,8 +218,8 @@ export async function GET(request: NextRequest) {
           Number.isFinite(fuelPricePerLiter as number) &&
           Number.isFinite(lubePricePerLiter as number)
         ) {
-          const fuelAvg = rateData.fuelAvg > 0 ? rateData.fuelAvg : Number(eq.fuelConsumptionAvgLph || 0);
-          const lubeAvg = rateData.lubeAvg > 0 ? rateData.lubeAvg : Number(eq.lubeConsumptionAvgLph || 0);
+          const fuelAvg = rateData.fuelAvg;
+          const lubeAvg = rateData.lubeAvg;
           const fuelCost = fuelAvg * (fuelPricePerLiter as number);
           const lubeCost = lubeAvg * (lubePricePerLiter as number);
           eq.basePrice = rateData.dryRate;
@@ -226,7 +230,11 @@ export async function GET(request: NextRequest) {
         } else if (typeof rateData.resolved === 'number' && rateData.resolved > 0) {
           eq.hourlyRate = rateData.resolved;
         }
+
+        filteredEquipment.push(eq);
       }
+
+      equipment = filteredEquipment;
     }
 
 
@@ -239,9 +247,9 @@ export async function GET(request: NextRequest) {
           ? {
               edition,
               mode,
-              note: 'Showing only equipment covered by selected ACEL edition/mode',
-            }
-          : undefined,
+               note: 'Showing only equipment with explicit rates for the selected ACEL edition/mode',
+             }
+           : undefined,
     });
   } catch (error: any) {
     console.error('GET /api/master/equipment error:', error);
@@ -277,7 +285,15 @@ export async function POST(request: NextRequest) {
       }
       
       // Check for duplicates by equipment number
-      const numbers = validation.data!.map(eq => eq.no);
+      let nextNo = await getNextEquipmentNo();
+      const preparedRows = validation.data!.map((eq) => {
+        if (eq.no && eq.no > 0) return eq;
+        const assigned = nextNo;
+        nextNo += 1;
+        return { ...eq, no: assigned };
+      });
+
+      const numbers = preparedRows.map(eq => eq.no);
       const existingEquipment = await Equipment.find({
         no: { $in: numbers }
       }).select('no description');
@@ -294,7 +310,7 @@ export async function POST(request: NextRequest) {
       }
       
       // Insert all equipment
-      const equipment = await Equipment.insertMany(validation.data, { 
+      const equipment = await Equipment.insertMany(preparedRows, { 
         ordered: false 
       });
       
@@ -316,20 +332,22 @@ export async function POST(request: NextRequest) {
       }
       
       const equipmentData = validation.data!;
-      const { rateEdition, syncRateEntries, ...equipmentFields } = equipmentData;
+      const { rateEdition, syncRateEntries, hourlyRate, rentalRate, fuelConsumptionAvgLph, lubeConsumptionAvgLph, ...equipmentFields } = equipmentData;
+      const no = equipmentFields.no && equipmentFields.no > 0 ? equipmentFields.no : await getNextEquipmentNo();
       const payload = {
         ...equipmentFields,
+        no,
         description: (equipmentFields.description || equipmentFields.completeDescription).trim(),
       };
       
       // Check if equipment number already exists
-      const existing = await Equipment.findOne({ no: equipmentFields.no });
+      const existing = await Equipment.findOne({ no });
       
       if (existing) {
         return NextResponse.json(
           { 
             success: false, 
-            error: `Equipment #${equipmentFields.no} already exists` 
+            error: `Equipment #${no} already exists` 
           },
           { status: 409 }
         );
@@ -339,7 +357,7 @@ export async function POST(request: NextRequest) {
       const equipment = await Equipment.create(payload);
 
       if (syncRateEntries && rateEdition) {
-        await syncEquipmentRates(String(equipment._id), rateEdition, equipmentFields);
+        await syncEquipmentRates(String(equipment._id), rateEdition, { hourlyRate, fuelConsumptionAvgLph, lubeConsumptionAvgLph });
       }
       
       return NextResponse.json({
@@ -392,7 +410,18 @@ export async function DELETE(request: NextRequest) {
         { status: 400 }
       );
     }
-    
+
+    const rateCount = await EquipmentRate.countDocuments({});
+    if (rateCount > 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Cannot delete all equipment while ${rateCount} equipment rate record(s) still reference the master list. Clear or migrate rates first.`,
+        },
+        { status: 409 }
+      );
+    }
+     
     const result = await Equipment.deleteMany({});
     
     return NextResponse.json({

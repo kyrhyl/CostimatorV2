@@ -98,6 +98,7 @@ export default function ProgramOfWorksOverviewSummary({
   const ocm = expenditureBreakdown.ocmCost || 0;
   const cp = expenditureBreakdown.profitMargin || 0;
   const vat = expenditureBreakdown.vat || 0;
+  const unreconciledAmount = (expenditureBreakdown.totalEstimatedCost || 0) - directExpenditureTotal - ocm - cp - vat;
   const vatBase = directExpenditureTotal + ocm + cp;
   const ocmPercentage = directExpenditureTotal > 0 ? (ocm / directExpenditureTotal) * 100 : 0;
   const cpPercentage = directExpenditureTotal > 0 ? (cp / directExpenditureTotal) * 100 : 0;
@@ -252,6 +253,7 @@ export default function ProgramOfWorksOverviewSummary({
               <div className="flex items-center justify-between py-1.5"><span className="text-slate-700">OCM ({formatPercent(ocmPercentage)})</span><span className="font-medium text-slate-900">{formatCurrency(ocm)}</span></div>
               <div className="flex items-center justify-between py-1.5"><span className="text-slate-700">Contractor's Profit ({formatPercent(cpPercentage)})</span><span className="font-medium text-slate-900">{formatCurrency(cp)}</span></div>
               <div className="flex items-center justify-between py-1.5"><span className="text-slate-700">VAT ({formatPercent(vatPercentage)})</span><span className="font-medium text-slate-900">{formatCurrency(vat)}</span></div>
+              {Math.abs(unreconciledAmount) >= 0.01 && <div className="flex items-center justify-between py-1.5"><span className="text-slate-700">Adjustments / unreconciled amount</span><span className="font-medium text-slate-900">{formatCurrency(unreconciledAmount)}</span></div>}
               <div className="flex items-center justify-between py-1.5"><span className="text-slate-700">EAO ({formatPercent(eaoPercentage)})</span><span className="font-medium text-slate-900">{formatCurrency(eao)}</span></div>
               <div className="mt-1 border-t border-slate-300 pt-1.5 flex items-center justify-between"><span className="font-semibold text-slate-800">Total Estimated Cost</span><span className="font-bold text-slate-900">{formatCurrency(expenditureBreakdown.totalEstimatedCost || 0)}</span></div>
               <div className="mt-1 rounded-md bg-teal-50 px-2.5 py-2 flex items-center justify-between"><span className="font-semibold text-teal-800">Total with EAO</span><span className="font-bold text-teal-900">{formatCurrency(totalWithEao)}</span></div>

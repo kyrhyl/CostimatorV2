@@ -195,9 +195,18 @@ export function DupaTab({
         if (!laborLocation && district) laborParams.set('district', district);
         const laborUrl = laborParams.toString() ? `/api/master/labor?${laborParams.toString()}` : '/api/master/labor';
 
+        const equipmentParams = new URLSearchParams();
+        if (data.pricing?.equipmentRateEdition) {
+          equipmentParams.set('edition', data.pricing.equipmentRateEdition);
+          equipmentParams.set('mode', data.pricing.equipmentRateMode || 'fixed');
+        }
+        const equipmentUrl = equipmentParams.toString()
+          ? `/api/master/equipment?${equipmentParams.toString()}`
+          : '/api/master/equipment';
+
         const [laborRes, equipmentRes, materialRes] = await Promise.all([
           fetch(laborUrl),
-          fetch('/api/master/equipment'),
+          fetch(equipmentUrl),
           fetch('/api/master/materials'),
         ]);
 
@@ -260,11 +269,13 @@ export function DupaTab({
         ? equipmentOptions.find((entry) => entry.description === row.description)
         : undefined;
       const selected = selectedById || selectedByDescription;
+      const mappedRate = selected?.hourlyRate;
+      const storedRate = safe(row.hourlyRate);
       return {
         ...row,
         equipmentId: selected?._id || row.equipmentId,
         description: selected?.description || row.description,
-        hourlyRate: selected?.hourlyRate !== undefined ? selected.hourlyRate : safe(row.hourlyRate),
+        hourlyRate: mappedRate && mappedRate > 0 ? mappedRate : storedRate,
       };
     });
 

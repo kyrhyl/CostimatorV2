@@ -25,7 +25,9 @@ export default function SignInPage() {
       });
 
       if (result?.error) {
-        setError('Invalid email or password');
+        setError(result.error === 'CredentialsSignin'
+          ? 'Invalid email or password'
+          : 'Sign-in is temporarily unavailable. Please try again or contact your administrator.');
       } else {
         router.push('/');
         router.refresh();

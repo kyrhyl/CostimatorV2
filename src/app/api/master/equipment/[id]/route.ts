@@ -4,6 +4,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import mongoose from 'mongoose';
 import dbConnect from '@/lib/db/connect';
 import Equipment from '@/models/Equipment';
 import EquipmentRate from '@/models/EquipmentRate';
@@ -13,17 +14,22 @@ import { z } from 'zod';
 // Validation Schemas
 // ============================================================================
 
-const UpdateEquipmentSchema = z.object({
-  no: z.number().int().positive('Equipment number must be positive').optional(),
+const PricingFields = z.object({
+  fuelConsumptionAvgLph: z.number().min(0).optional(),
+  lubeConsumptionAvgLph: z.number().min(0).optional(),
+  hourlyRate: z.number().min(0).optional(),
+  rentalRate: z.number().min(0).optional(),
+});
+
+const UpdateEquipmentSchema = PricingFields.extend({
+  no: z.number().int().nonnegative('Equipment number must be zero or positive').optional(),
+  itemNumber: z.string().optional(),
+  majorGroup: z.string().optional(),
   completeDescription: z.string().min(1, 'Complete description is required').optional(),
   description: z.string().min(1, 'Description is required').optional(),
   equipmentModel: z.string().optional(),
   capacity: z.string().optional(),
   flywheelHorsepower: z.number().min(0).optional(),
-  fuelConsumptionAvgLph: z.number().min(0).optional(),
-  lubeConsumptionAvgLph: z.number().min(0).optional(),
-  hourlyRate: z.number().min(0).optional(),
-  rentalRate: z.number().min(0).optional(),
   rateEdition: z.string().optional(),
   syncRateEntries: z.boolean().optional(),
 });
@@ -117,7 +123,9 @@ export async function GET(
     const { id } = await params;
     await dbConnect();
     
-    const equipment = await Equipment.findById(id).lean();
+    const equipment = await Equipment.findById(id)
+      .select('-fuelConsumptionAvgLph -lubeConsumptionAvgLph -hourlyRate -rentalRate')
+      .lean();
     
     if (!equipment) {
       return NextResponse.json(
@@ -174,7 +182,24 @@ export async function PATCH(
     }
     
     const validatedData = validation.data!;
-    const { rateEdition, syncRateEntries, ...updateData } = validatedData;
+    const { rateEdition, syncRateEntries, hourlyRate, rentalRate, fuelConsumptionAvgLph, lubeConsumptionAvgLph, ...rawUpdateData } = validatedData;
+    const updateData: Record<string, unknown> = {
+      ...rawUpdateData,
+    };
+
+    if (typeof updateData.no === 'number' && updateData.no <= 0) {
+      delete updateData.no;
+    }
+
+    for (const key of ['itemNumber', 'majorGroup', 'completeDescription', 'description', 'equipmentModel', 'capacity'] as const) {
+      if (typeof updateData[key] === 'string') {
+        updateData[key] = updateData[key].trim();
+      }
+    }
+
+    if (typeof updateData.completeDescription === 'string' && !updateData.description) {
+      updateData.description = updateData.completeDescription;
+    }
     
     // Check if nothing to update
     if (Object.keys(updateData).length === 0) {
@@ -185,7 +210,7 @@ export async function PATCH(
     }
     
     // If updating equipment number, check for duplicates
-    if (updateData.no) {
+    if (typeof updateData.no === 'number' && updateData.no > 0) {
       const existing = await Equipment.findOne({
         no: updateData.no,
         _id: { $ne: id }
@@ -218,9 +243,9 @@ export async function PATCH(
 
     if (syncRateEntries && rateEdition) {
       await syncEquipmentRates(id, rateEdition, {
-        hourlyRate: updateData.hourlyRate ?? Number((equipment as any).hourlyRate || 0),
-        fuelConsumptionAvgLph: updateData.fuelConsumptionAvgLph ?? Number((equipment as any).fuelConsumptionAvgLph || 0),
-        lubeConsumptionAvgLph: updateData.lubeConsumptionAvgLph ?? Number((equipment as any).lubeConsumptionAvgLph || 0),
+        hourlyRate: Number(hourlyRate ?? 0),
+        fuelConsumptionAvgLph: Number(fuelConsumptionAvgLph ?? 0),
+        lubeConsumptionAvgLph: Number(lubeConsumptionAvgLph ?? 0),
       });
     }
     
@@ -269,8 +294,43 @@ export async function DELETE(
   try {
     const { id } = await params;
     await dbConnect();
-    
-    const equipment = await Equipment.findByIdAndDelete(id).lean();
+
+    const equipmentId = new mongoose.Types.ObjectId(id);
+
+    const [rateCount, dupaTemplateCount, projectBoqCount, costEstimateCount, dupaAdjustmentCount] = await Promise.all([
+      EquipmentRate.countDocuments({ equipmentId }),
+      mongoose.connection.collection('dupatemplates').countDocuments({ 'equipmentTemplate.equipmentId': equipmentId }),
+      mongoose.connection.collection('projectboqs').countDocuments({ 'equipmentItems.equipmentId': equipmentId }),
+      mongoose.connection.collection('costestimates').countDocuments({ 'estimateLines.equipmentItems.equipmentId': equipmentId }),
+      mongoose.connection.collection('dupaadjustments').countDocuments({ equipmentId: id }),
+    ]);
+
+    const blockingReferences = [
+      ['DUPA template', dupaTemplateCount],
+      ['project BOQ', projectBoqCount],
+      ['cost estimate', costEstimateCount],
+      ['DUPA adjustment', dupaAdjustmentCount],
+    ].filter(([, count]) => Number(count) > 0);
+
+    if (blockingReferences.length > 0) {
+      const details = blockingReferences
+        .map(([label, count]) => `${count} ${label}${Number(count) === 1 ? '' : 's'}`)
+        .join(', ');
+
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Cannot delete equipment because it is still used by ${details}. Remove or replace those references first.`,
+        },
+        { status: 409 }
+      );
+    }
+
+    if (rateCount > 0) {
+      await EquipmentRate.deleteMany({ equipmentId });
+    }
+      
+    const equipment = await Equipment.findByIdAndDelete(equipmentId).lean();
     
     if (!equipment) {
       return NextResponse.json(

@@ -1,9 +1,16 @@
 import mongoose from 'mongoose';
+import { setServers } from 'node:dns';
 
 const MONGODB_URI = process.env.MONGODB_URI!;
 
 if (!MONGODB_URI) {
   throw new Error('Please define the MONGODB_URI environment variable inside .env.local');
+}
+
+// Optional override for environments whose default DNS cannot resolve Atlas SRV records.
+const dnsServers = process.env.MONGODB_DNS_SERVERS?.split(',').map(server => server.trim()).filter(Boolean);
+if (dnsServers?.length) {
+  setServers(dnsServers);
 }
 
 /**

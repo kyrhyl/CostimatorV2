@@ -210,9 +210,18 @@ export function DupaWorkspaceTab(props: DupaWorkspaceTabProps) {
         if (laborVersion) laborParams.set('laborVersion', laborVersion);
         const laborUrl = laborParams.toString() ? `/api/master/labor?${laborParams.toString()}` : '/api/master/labor';
 
+        const equipmentParams = new URLSearchParams();
+        if (data.pricing?.equipmentRateEdition) {
+          equipmentParams.set('edition', data.pricing.equipmentRateEdition);
+          equipmentParams.set('mode', data.pricing.equipmentRateMode || 'fixed');
+        }
+        const equipmentUrl = equipmentParams.toString()
+          ? `/api/master/equipment?${equipmentParams.toString()}`
+          : '/api/master/equipment';
+
         const [laborRes, equipmentRes, materialRes] = await Promise.all([
           fetch(laborUrl),
-          fetch('/api/master/equipment'),
+          fetch(equipmentUrl),
           fetch('/api/master/materials'),
         ]);
 
@@ -270,11 +279,13 @@ export function DupaWorkspaceTab(props: DupaWorkspaceTabProps) {
       const selectedById = row.equipmentId ? equipmentOptions.find((entry) => entry._id === row.equipmentId) : undefined;
       const selectedByDescription = !selectedById ? equipmentOptions.find((entry) => entry.description === row.description) : undefined;
       const selected = selectedById || selectedByDescription;
+      const mappedRate = selected?.hourlyRate;
+      const storedRate = safe(row.hourlyRate);
       return {
         ...row,
         equipmentId: selected?._id || row.equipmentId,
         description: selected?.description || row.description,
-        hourlyRate: selected?.hourlyRate !== undefined ? selected.hourlyRate : safe(row.hourlyRate),
+        hourlyRate: mappedRate && mappedRate > 0 ? mappedRate : storedRate,
       };
     });
 

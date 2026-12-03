@@ -1,10 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import Papa from 'papaparse';
 import dbConnect from '@/lib/db/connect';
+import {
+  buildEquipmentDescription,
+  getEquipmentIdentityKey,
+  hasEquipmentValue,
+  normalizeEquipmentCapacity,
+  normalizeEquipmentModel,
+  normalizeEquipmentText,
+} from '@/lib/equipment/identity';
 import Equipment from '@/models/Equipment';
 import EquipmentRate from '@/models/EquipmentRate';
 
 type ParsedAcelRow = {
+  itemNumber: string;
   equipment: string;
   category: string;
   description: string;
@@ -36,7 +45,75 @@ const toNum = (value: unknown): number => {
 
 const normalizeHeader = (header: string) => header.toLowerCase().replace(/\s+/g, ' ').trim();
 
+async function findExistingEquipment(row: Pick<ParsedAcelRow, 'equipment' | 'description' | 'model' | 'capacity'>) {
+  const shortDescription = String(row.equipment || '').trim();
+  const description = buildEquipmentDescription(shortDescription, row.model, row.capacity) || row.description || shortDescription;
+
+  let equipment = await Equipment.findOne({
+    $or: [{ description }, { completeDescription: description }],
+    equipmentModel: row.model,
+    capacity: row.capacity,
+  });
+
+  if (equipment) return equipment;
+
+  equipment = await Equipment.findOne({
+    $or: [{ description: shortDescription }, { completeDescription: shortDescription }],
+    equipmentModel: row.model,
+    capacity: row.capacity,
+  });
+
+  if (equipment) return equipment;
+
+  const normalizedDescription = normalizeEquipmentText(description);
+  const normalizedShortDescription = normalizeEquipmentText(shortDescription);
+  const normalizedModel = normalizeEquipmentText(row.model);
+  const normalizedCapacity = normalizeEquipmentCapacity(row.capacity);
+
+  const descriptionPatterns = [description, shortDescription].filter(Boolean);
+  const regexes = descriptionPatterns.map(
+    (value) => new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+'), 'i')
+  );
+
+  const candidates = await Equipment.find(
+    regexes.length
+      ? {
+          $or: [
+            ...regexes.flatMap((regex) => [
+              { description: regex },
+              { completeDescription: regex },
+            ]),
+          ],
+        }
+      : {},
+  )
+    .sort({ no: 1 })
+    .limit(25);
+
+  return (
+    candidates.find((candidate) => {
+      const candidateDescription = normalizeEquipmentText(candidate.description || candidate.completeDescription || '');
+      const candidateCompleteDescription = normalizeEquipmentText(candidate.completeDescription || '');
+      const candidateModel = normalizeEquipmentText(candidate.equipmentModel || '');
+      const candidateCapacity = normalizeEquipmentCapacity(candidate.capacity || '');
+
+      const descriptionMatches =
+        candidateDescription === normalizedDescription ||
+        candidateDescription === normalizedShortDescription ||
+        candidateCompleteDescription === normalizedDescription ||
+        candidateCompleteDescription === normalizedShortDescription;
+
+      if (!descriptionMatches) return false;
+      if (normalizedModel && candidateModel && candidateModel !== normalizedModel) return false;
+      if (normalizedCapacity && candidateCapacity && candidateCapacity !== normalizedCapacity) return false;
+      return true;
+    }) || null
+  );
+}
+
 const headerMap: Record<string, keyof ParsedAcelRow | 'ignore'> = {
+  'item no': 'itemNumber',
+  'item number': 'itemNumber',
   equipment: 'equipment',
   description: 'description',
   category: 'category',
@@ -47,7 +124,7 @@ const headerMap: Record<string, keyof ParsedAcelRow | 'ignore'> = {
   '27th ed': 'fixedRate',
   'fixed price': 'fixedRate',
   'base price': 'basePrice',
-  'flywheel horsepower': 'ignore',
+  'flywheel horsepower': 'horsepower',
   '27th ed operated dry rate (without fuel/oil)': 'dryRate',
   'low fuel consumption (l/hr)': 'fuelLow',
   'high fuel consumption (l/hr)': 'fuelHigh',
@@ -91,10 +168,11 @@ function normalizeAcelRows(rawRows: any[]): ParsedAcelRow[] {
       }
 
       return {
+        itemNumber: String(mapped.itemNumber || '').trim(),
         equipment: String(mapped.equipment || '').trim(),
-        description: String(mapped.description || '').trim(),
+        description: buildEquipmentDescription(mapped.equipment, normalizeEquipmentModel(mapped.model), mapped.capacity),
         category: String(mapped.category || '').trim().toUpperCase(),
-        model: String(mapped.model || '').trim(),
+        model: normalizeEquipmentModel(mapped.model),
         capacity: String(mapped.capacity || '').trim(),
         horsepower: Number(mapped.horsepower || 0),
         fixedRate: Number(mapped.fixedRate || 0),
@@ -111,7 +189,11 @@ function normalizeAcelRows(rawRows: any[]): ParsedAcelRow[] {
         variableRate: Number(mapped.variableRate || mapped.basePrice || 0),
       } satisfies ParsedAcelRow;
     })
-    .filter((row) => row.equipment && (row.fixedRate > 0 || row.basePrice > 0 || row.variableRate > 0));
+    .filter((row) => row.equipment && (row.fixedRate > 0 || row.basePrice > 0 || row.variableRate > 0))
+    .filter((row, index, rows) => {
+      const key = getEquipmentIdentityKey(row.equipment, row.model, row.capacity);
+      return rows.findIndex((candidate) => getEquipmentIdentityKey(candidate.equipment, candidate.model, candidate.capacity) === key) === index;
+    });
 }
 
 export async function POST(request: NextRequest) {
@@ -158,38 +240,35 @@ export async function POST(request: NextRequest) {
     let skippedRows = 0;
 
     for (const row of rows) {
-      let equipment = await Equipment.findOne({
-        description: row.description || row.equipment,
-        equipmentModel: row.model,
-        capacity: row.capacity,
-      });
+      let equipment = await findExistingEquipment(row);
 
       if (!equipment) {
         equipment = await Equipment.create({
           no: nextNo,
+          itemNumber: row.itemNumber,
+          majorGroup: row.category,
           description: row.description || row.equipment,
           completeDescription: row.description || row.equipment,
           equipmentModel: row.model,
           capacity: row.capacity,
           flywheelHorsepower: row.horsepower,
-          fuelConsumptionAvgLph: row.fuelAvg || 0,
-          lubeConsumptionAvgLph: row.lubeAvg || 0,
         });
         nextNo += 1;
         equipmentCreated += 1;
       } else {
         const patch: Record<string, unknown> = {};
-        if (!equipment.completeDescription) patch.completeDescription = row.description || row.equipment;
-        if (!equipment.equipmentModel && row.model) patch.equipmentModel = row.model;
-        if (!equipment.capacity && row.capacity) patch.capacity = row.capacity;
+        if (row.itemNumber && equipment.itemNumber !== row.itemNumber) patch.itemNumber = row.itemNumber;
+        if (row.category && equipment.majorGroup !== row.category) patch.majorGroup = row.category;
+        if ((row.description || row.equipment) && equipment.description !== (row.description || row.equipment)) {
+          patch.description = row.description || row.equipment;
+        }
+        if ((row.description || row.equipment) && equipment.completeDescription !== (row.description || row.equipment)) {
+          patch.completeDescription = row.description || row.equipment;
+        }
+        if (row.model && equipment.equipmentModel !== row.model) patch.equipmentModel = row.model;
+        if (row.capacity && equipment.capacity !== row.capacity) patch.capacity = row.capacity;
         if ((!equipment.flywheelHorsepower || equipment.flywheelHorsepower === 0) && row.horsepower > 0) {
           patch.flywheelHorsepower = row.horsepower;
-        }
-        if (row.fuelAvg > 0) {
-          patch.fuelConsumptionAvgLph = row.fuelAvg;
-        }
-        if (row.lubeAvg > 0) {
-          patch.lubeConsumptionAvgLph = row.lubeAvg;
         }
         if (Object.keys(patch).length > 0) {
           await Equipment.updateOne({ _id: equipment._id }, { $set: patch });

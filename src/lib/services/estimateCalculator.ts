@@ -153,11 +153,19 @@ export async function calculateEstimate(
       equipmentMap.set((equipment._id as mongoose.Types.ObjectId).toString(), equipment);
     }
 
-    if (options.equipmentRateEdition) {
+    // Resolve equipment rate edition: use provided edition, or fall back to latest active
+    let resolvedEdition = options.equipmentRateEdition?.trim() || '';
+    if (!resolvedEdition) {
+      const latestEdition = await EquipmentRate.distinct('edition', { isActive: true })
+        .then(editions => editions.sort().pop() || '');
+      resolvedEdition = latestEdition;
+    }
+
+    if (resolvedEdition) {
       const rateMode = options.equipmentRateMode || 'fixed';
       const equipmentRates = await EquipmentRate.find({
         equipmentId: { $in: Array.from(equipmentIds) },
-        edition: options.equipmentRateEdition.trim().toUpperCase(),
+        edition: resolvedEdition.trim().toUpperCase(),
         mode: rateMode,
         isActive: true,
       })
@@ -430,9 +438,6 @@ async function computeLineItemDirectCosts(
       const editionRate = equipmentRateMap.get(equipmentId);
       if (typeof editionRate === 'number' && editionRate > 0) {
         hourlyRate = editionRate;
-      } else {
-        const equipment = equipmentMap.get(equipmentId);
-        hourlyRate = equipment?.hourlyRate || 0;
       }
     }
     const amount = equip.noOfUnits * equip.noOfHours * hourlyRate;
